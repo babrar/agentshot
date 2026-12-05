@@ -1,22 +1,16 @@
 import { mkdir, stat } from 'node:fs/promises';
 import { dirname, extname, resolve } from 'node:path';
 import { type Browser, type Locator, type Page } from 'playwright';
+import type { CaptureOptions, CaptureResult, ClipRect } from './types.js';
 import { launchAgentshotBrowser } from './browser.js';
-import type { CaptureOptions, CaptureResult } from './types.js';
 
-type Clip = {
-	x: number;
-	y: number;
-	width: number;
-	height: number;
-};
+type Clip = ClipRect;
 
 type ImageFormat = 'jpeg' | 'png';
 
 function sleep(ms: number) {
 	return new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
 }
-
 function clampClip(clip: Clip, pageWidth: number, pageHeight: number): Clip {
 	const x = Math.max(0, Math.floor(clip.x));
 	const y = Math.max(0, Math.floor(clip.y));
@@ -26,7 +20,35 @@ function clampClip(clip: Clip, pageWidth: number, pageHeight: number): Clip {
 	return { x, y, width, height };
 }
 
-function getFormat(output: string): ImageFormat {
+function intersectRect(a: Clip, b: Clip): Clip {
+	const x = Math.max(a.x, b.x);
+	const y = Math.max(a.y, b.y);
+	const right = Math.min(a.x + a.width, b.x + b.width);
+	const bottom = Math.min(a.y + a.height, b.y + b.height);
+
+	return { x, y, width: right - x, height: bottom - y };
+}
+
+// clampClip alone can never produce an empty clip: it floors every edge with
+// Math.max(1, ...), so a fully off-page rectangle silently becomes a 1x1 PNG.
+// The emptiness test has to happen before clamping, which is why this exists.
+function resolveClip(clip: Clip, pageWidth: number, pageHeight: number): Clip {
+	if (clip.width <= 0 || clip.height <= 0 || clip.x >= pageWidth || clip.y >= pageHeight) {
+		throw new Error(
+			`Clip is empty: it does not overlap the ${pageWidth}x${pageHeight} page ` +
+				`(x=${Math.round(clip.x)} y=${Math.round(clip.y)} width=${Math.round(clip.width)} ` +
+				`height=${Math.round(clip.height)}). Nothing was captured.`
+		);
+	}
+
+	return clampClip(clip, pageWidth, pageHeight);
+}
+
+function getFormat(output: string, explicit: ImageFormat | null = null): ImageFormat {
+	if (explicit) {
+		return explicit;
+	}
+
 	const extension = extname(output).toLowerCase();
 	return extension === '.jpg' || extension === '.jpeg' ? 'jpeg' : 'png';
 }
@@ -181,17 +203,25 @@ async function computeSelectorClip(
 	await locator.scrollIntoViewIfNeeded();
 	await sleep(100);
 
-	const box = await locator.evaluate((element, pad) => {
+	// `element` is the element's own box; `padded` is that box grown by padding.
+	// --clip is measured from `element`, so padding does not shift the origin.
+	const boxes = await locator.evaluate((element, pad) => {
 		const rect = element.getBoundingClientRect();
+		const left = rect.left + window.scrollX;
+		const top = rect.top + window.scrollY;
+
 		return {
-			x: rect.left + window.scrollX - pad,
-			y: rect.top + window.scrollY - pad,
-			width: rect.width + pad * 2,
-			height: rect.height + pad * 2
+			element: { x: left, y: top, width: rect.width, height: rect.height },
+			padded: {
+				x: left - pad,
+				y: top - pad,
+				width: rect.width + pad * 2,
+				height: rect.height + pad * 2
+			}
 		};
 	}, padding);
 
-	return box;
+	return boxes;
 }
 
 function computeVerticalClip(options: CaptureOptions, pageWidth: number, pageHeight: number) {
@@ -263,37 +293,83 @@ export async function capture(options: CaptureOptions): Promise<CaptureResult> {
 		}
 
 		const pageSize = await getPageSize(page);
-		const format = getFormat(output);
-		let screenshotWidth = pageSize.width;
-		let screenshotHeight = pageSize.height;
+		const format = getFormat(output, options.format);
 		let screenshotBuffer: Buffer | null = null;
 		let mode: CaptureResult['mode'] = 'full-page';
+		let effectiveClip: Clip | null = null;
+		let screenshotWidth = options.fullPage ? pageSize.width : options.width;
+		let screenshotHeight = options.fullPage ? pageSize.height : options.viewportHeight;
+
+		// Playwright rejects `quality` outright for PNG screenshots, so it is only
+		// attached when the encoder is actually JPEG.
+		const shotOptions = {
+			path: output,
+			type: format,
+			...(format === 'jpeg' && options.quality !== null ? { quality: options.quality } : {})
+		};
 
 		if (options.selector) {
-			const selectorClip = await computeSelectorClip(
+			const { element, padded } = await computeSelectorClip(
 				page,
 				options.selector,
 				options.selectorIndex,
 				options.padding,
 				options.timeoutMs
 			);
-			const clip = clampClip(selectorClip, pageSize.width, pageSize.height);
-			screenshotBuffer = await page.screenshot({ path: output, fullPage: true, clip, type: format });
+
+			// With --selector, --clip is measured from the element's own top-left
+			// corner, so `--clip 0,0,W,H` means "the top-left WxH of this element"
+			// regardless of --padding. --from/--to do not apply in selector mode.
+			const clip = options.clip
+				? resolveClip(
+						{
+							x: element.x + options.clip.x,
+							y: element.y + options.clip.y,
+							width: options.clip.width,
+							height: options.clip.height
+						},
+						pageSize.width,
+						pageSize.height
+					)
+				: clampClip(padded, pageSize.width, pageSize.height);
+
+			screenshotBuffer = await page.screenshot({ ...shotOptions, fullPage: true, clip });
 			screenshotWidth = clip.width;
 			screenshotHeight = clip.height;
 			mode = 'selector';
+			effectiveClip = clip;
 		} else {
 			const verticalClip = computeVerticalClip(options, pageSize.width, pageSize.height);
+			const verticalBase: Clip = verticalClip ?? {
+				x: 0,
+				y: 0,
+				width: pageSize.width,
+				height: pageSize.height
+			};
 
-			if (verticalClip) {
-				screenshotBuffer = await page.screenshot({ path: output, fullPage: true, clip: verticalClip, type: format });
+			if (options.clip) {
+				// --clip and --from/--to intersect rather than overwrite.
+				const clip = resolveClip(
+					intersectRect(verticalBase, options.clip),
+					pageSize.width,
+					pageSize.height
+				);
+
+				// The clip is in document coordinates, which only fullPage:true
+				// honours, so --no-full-page cannot apply once --clip is given.
+				screenshotBuffer = await page.screenshot({ ...shotOptions, fullPage: true, clip });
+				screenshotWidth = clip.width;
+				screenshotHeight = clip.height;
+				mode = 'clip';
+				effectiveClip = clip;
+			} else if (verticalClip) {
+				screenshotBuffer = await page.screenshot({ ...shotOptions, fullPage: true, clip: verticalClip });
 				screenshotWidth = verticalClip.width;
 				screenshotHeight = verticalClip.height;
 				mode = 'clip';
+				effectiveClip = verticalClip;
 			} else {
-				screenshotBuffer = await page.screenshot({ path: output, fullPage: options.fullPage, type: format });
-				screenshotWidth = options.fullPage ? pageSize.width : options.width;
-				screenshotHeight = options.fullPage ? pageSize.height : options.viewportHeight;
+				screenshotBuffer = await page.screenshot({ ...shotOptions, fullPage: options.fullPage });
 			}
 		}
 
@@ -315,7 +391,9 @@ export async function capture(options: CaptureOptions): Promise<CaptureResult> {
 			height: screenshotHeight,
 			fileSizeBytes,
 			durationMs,
-			mode
+			mode,
+			clip: effectiveClip,
+			format
 		};
 	} finally {
 		await browser.close();

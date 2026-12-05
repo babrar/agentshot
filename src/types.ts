@@ -1,3 +1,12 @@
+// A rectangle in page (CSS) pixels, measured from the top-left of the document.
+// Device pixels are the rendered output size: clip x deviceScaleFactor.
+export type ClipRect = {
+	x: number;
+	y: number;
+	width: number;
+	height: number;
+};
+
 export type CaptureOptions = {
 	url: string;
 	output: string;
@@ -19,6 +28,10 @@ export type CaptureOptions = {
 	fromY: number | null;
 	toY: number | null;
 	clipHeight: number | null;
+	clip: ClipRect | null;
+	// Explicit output format. Null means "infer from the output filename".
+	format: 'png' | 'jpeg' | null;
+	quality: number | null;
 	fullPage: boolean;
 	waitForSelector: string | null;
 	waitForLoadState: 'load' | 'domcontentloaded' | 'networkidle';
@@ -36,6 +49,11 @@ export type CaptureResult = {
 	fileSizeBytes: number;
 	durationMs: number;
 	mode: 'full-page' | 'clip' | 'selector';
+	// The format that was actually encoded, whether inferred or requested.
+	format: 'png' | 'jpeg';
+	// The clip that was actually captured, in page pixels, after composition and
+	// clamping. Null when the whole page or viewport was captured.
+	clip: ClipRect | null;
 };
 
 export type DoctorCheck = {

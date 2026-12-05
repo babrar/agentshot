@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<title>agentshot animation fixture</title>
+		<style>
+			body {
+				margin: 0;
+				background: #ffffff;
+			}
+			#stage {
+				display: block;
+				width: 300px;
+				height: 200px;
+			}
+			#ready-flag {
+				position: absolute;
+				left: -9999px;
+				top: 0;
+			}
+		</style>
+	</head>
+	<body>
+		<canvas id="stage" width="300" height="200"></canvas>
+		<div id="ready-flag">not ready</div>
+
+		<script>
+			// Mirrors the real-world case from the handoff: a requestAnimationFrame
+			// loop whose output depends on a random phase offset, so two captures
+			// of the same page differ unless the app is frozen.
+			const ctx = document.getElementById('stage').getContext('2d');
+			const phase = Math.random();
+			let frame = 0;
+
+			function draw() {
+				ctx.fillStyle = '#ffffff';
+				ctx.fillRect(0, 0, 300, 200);
+
+				for (let i = 0; i < 40; i += 1) {
+					const t = (phase + frame / 100 + i / 40) % 1;
+					ctx.fillStyle = i % 2 === 0 ? '#ff0000' : '#0000ff';
+					ctx.fillRect(Math.round(t * 280), Math.round(((i * 7) % 180) + 10), 12, 12);
+				}
+
+				frame += 1;
+				requestAnimationFrame(draw);
+			}
+
+			requestAnimationFrame(draw);
+
+			// Application-level readiness signal, for --wait-for-function.
+			// Arrives later than load, so a fixed --wait cannot be relied on.
+			setTimeout(function markReady() {
+				window.__ready = true;
+				document.getElementById('ready-flag').textContent = 'ready';
+			}, 700);
+		</script>
+	</body>
+</html>

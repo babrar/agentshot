@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<title>agentshot pre-capture injection fixture</title>
+		<style>
+			body {
+				margin: 0;
+				background: #ffffff;
+				font-family: ui-monospace, monospace;
+			}
+
+			/* --eval subject: black until an injected script repaints it. */
+			#banner {
+				width: 200px;
+				height: 120px;
+				background: #000000;
+				color: #ffffff;
+				font-size: 13px;
+				padding: 6px;
+				box-sizing: border-box;
+			}
+
+			/* --eval ordering subject: three neutral cells that __mark() fills
+			   left to right, so the rendered strip shows the execution order. */
+			#order-strip {
+				display: flex;
+				width: 240px;
+				height: 80px;
+				background: #ffffff;
+			}
+			#order-strip > div {
+				width: 80px;
+				height: 80px;
+				background: #808080;
+			}
+
+			/* --init-script subject: red until something set __INIT_SEED__
+			   *before* this inline script parsed. */
+			#init-probe {
+				width: 100px;
+				height: 100px;
+				background: #aa0000;
+			}
+
+			/* --wait-for-function subject: hidden until window.__lateReady. */
+			#late {
+				display: none;
+				width: 120px;
+				height: 80px;
+				background: #ff0000;
+			}
+		</style>
+	</head>
+	<body>
+		<div id="banner">BEFORE</div>
+		<div id="order-strip"><div id="cell-0"></div><div id="cell-1"></div><div id="cell-2"></div></div>
+		<div id="init-probe"></div>
+		<div id="late"></div>
+
+		<script>
+			// Parse-time probe. This runs while the page is parsing, so it can only
+			// see a value that --init-script (page.addInitScript) injected before
+			// any page script. An implementation that evaluated the seed file after
+			// load would leave this probe red.
+			(function () {
+				var seed = window.__INIT_SEED__;
+				var probe = document.getElementById('init-probe');
+				probe.style.background = seed && seed.marker === 'pre-page-script' ? '#00aa00' : '#aa0000';
+			})();
+
+			// Ordering recorder for repeated --eval flags. Each call paints the next
+			// cell with a colour unique to that call, so the captured strip is a
+			// direct read-out of the order the scripts ran in.
+			window.__order = [];
+			window.__markColors = { A: '#ff0000', B: '#00ff00', C: '#0000ff' };
+			window.__mark = function (name) {
+				var index = window.__order.length;
+				window.__order.push(name);
+				var cell = document.getElementById('cell-' + index);
+
+				if (cell) {
+					cell.style.background = window.__markColors[name] || '#000000';
+				}
+			};
+
+			// Late, app-level readiness — the thing --wait-for-function is for.
+			setTimeout(function () {
+				window.__lateReady = true;
+				document.getElementById('late').style.display = 'block';
+			}, 1200);
+
+			// Late element, so an --eval that ran before the page was ready would
+			// not find it and would throw.
+			setTimeout(function () {
+				var created = document.createElement('div');
+				created.id = 'late-created';
+				created.style.width = '100px';
+				created.style.height = '100px';
+				created.style.background = '#ffffff';
+				document.body.appendChild(created);
+			}, 1400);
+		</script>
+	</body>
+</html>

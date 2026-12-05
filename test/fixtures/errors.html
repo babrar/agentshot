@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<title>agentshot error fixture</title>
+		<style>
+			body {
+				margin: 0;
+				font-family: ui-monospace, monospace;
+			}
+			#panel {
+				width: 320px;
+				height: 80px;
+				background: #101418;
+				color: #ffffff;
+				font-size: 14px;
+				padding: 8px;
+				box-sizing: border-box;
+			}
+		</style>
+	</head>
+	<body>
+		<div id="panel">page renders fine, but reports errors</div>
+
+		<!-- Deliberately missing: produces requestfailed plus a browser-generated
+		     console error. Tests that agentshot sees and classifies it. -->
+		<img src="definitely-missing-image.png" alt="missing" width="10" height="10" />
+
+		<script>
+			console.error('FIXTURE_CONSOLE_ERROR: seed data failed to parse');
+			console.warn('FIXTURE_CONSOLE_WARNING: deprecated API used');
+
+			// Uncaught, so it surfaces as a pageerror rather than a console message.
+			setTimeout(function throwOnLoad() {
+				throw new Error('FIXTURE_PAGE_ERROR: uncaught on load');
+			}, 50);
+		</script>
+	</body>
+</html>

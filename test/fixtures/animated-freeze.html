@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<title>agentshot freeze fixture</title>
+		<style>
+			body {
+				margin: 0;
+				background: #ffffff;
+				font-family: ui-monospace, monospace;
+			}
+			#stage {
+				display: block;
+				width: 400px;
+				height: 300px;
+			}
+			#phase {
+				display: block;
+				height: 40px;
+				font-size: 16px;
+				color: #000000;
+			}
+		</style>
+	</head>
+	<body>
+		<canvas id="stage" width="400" height="300"></canvas>
+		<div id="phase">phase pending</div>
+
+		<script>
+			// Non-determinism source for --freeze: every frame is drawn from a
+			// Math.random() phase offset plus a frame counter, and the frame number
+			// is also printed as text. Two captures therefore land on different
+			// pixels unless the page is frozen. Mirrors the logicsim canvas from
+			// the handoff (issue 6).
+			const ctx = document.getElementById('stage').getContext('2d');
+			const phaseLabel = document.getElementById('phase');
+			const seed = Math.random();
+			let frame = 0;
+
+			function draw() {
+				ctx.fillStyle = '#ffffff';
+				ctx.fillRect(0, 0, 400, 300);
+
+				for (let i = 0; i < 60; i += 1) {
+					const t = (seed + frame / 90 + i / 60) % 1;
+					ctx.fillStyle = i % 3 === 0 ? '#ff0000' : i % 3 === 1 ? '#00ff00' : '#0000ff';
+					ctx.fillRect(Math.round(t * 380), Math.round(((i * 5) % 280) + 10), 14, 14);
+				}
+
+				phaseLabel.textContent = 'frame ' + frame;
+				frame += 1;
+				requestAnimationFrame(draw);
+			}
+
+			requestAnimationFrame(draw);
+
+			// Readiness signal set at parse time, with no timer, so that a
+			// --freeze run combined with --wait-for-function does not depend on
+			// whether the freeze shim suppresses setTimeout.
+			window.__freezeReady = true;
+		</script>
+	</body>
+</html>

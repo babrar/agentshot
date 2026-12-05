@@ -9,7 +9,7 @@ import { capture } from './capture.js';
 import { runDoctor } from './doctor.js';
 import { removeLegacyUsageQueue } from './legacy.js';
 import { formatStatus, getStatus } from './status.js';
-import type { CaptureOptions } from './types.js';
+import type { CaptureOptions, ClipRect } from './types.js';
 
 const ISSUES_URL = 'https://github.com/ArchMiha/agentshot/issues';
 
@@ -37,6 +37,8 @@ Usage:
   agentshot install-browser [--force] [--json]
   agentshot instructions
   agentshot feedback
+  agentshot auth | logout     Removed in 0.3; both just explain that there is
+                              no account, and are kept so saved commands work
   agentshot --version
 
 Examples:
@@ -58,6 +60,10 @@ Capture options:
   --height PX               Capture from --from/top to this height; defaults from 0
   --from PX                 Vertical crop start, page pixels
   --to PX                   Vertical crop end, page pixels
+  --clip X,Y,W,H            Crop an arbitrary rectangle, page pixels. With
+                            --selector it is measured from the element's
+                            top-left corner; with --from/--to the two
+                            rectangles are intersected.
   --width PX                Browser viewport width (default: 1280)
   --viewport-height PX      Browser viewport height (default: 900)
   --viewport WIDTHxHEIGHT   Set viewport width and height together
@@ -74,11 +80,21 @@ Capture options:
   --headed                  Show the browser window
   --no-full-page            Capture only viewport when no selector/crop is used
   --device-scale-factor N   Device scale factor (default: 2)
+  --format png|jpeg         Force the output format. Overrides the file
+                            extension when both are given
+  --quality N               JPEG quality, 1-100. JPEG only; passing it with
+                            PNG output is an error
   --temp                    Save to OS temp dir; optional OUTPUT becomes filename hint
   --json                    Print machine-readable JSON
 
+Legacy flags (accepted and ignored, so 0.2 commands keep working):
+  --no-report               Removed with usage reporting in 0.3
+  --api-url URL             No-op; there is no API any more
+  --license-key KEY         No-op; there is no license key any more
+
 Environment:
   AGENTSHOT_BROWSER_PATH            Use this Chrome/Chromium executable
+  AGENTSHOT_CHROME_PATH             Alias for AGENTSHOT_BROWSER_PATH
   AGENTSHOT_SKIP_BROWSER_INSTALL=1  Skip the browser download during npm install
 
 agentshot is free and open source (MIT). It needs no account or license key
@@ -104,6 +120,22 @@ function parseInteger(value: string, name: string) {
 	}
 
 	return parsed;
+}
+
+function parseClip(value: string): ClipRect {
+	const parts = value.split(',').map((part) => part.trim());
+
+	if (parts.length !== 4 || parts.some((part) => !/^\d+$/.test(part))) {
+		throw new Error('--clip must be four non-negative integers: X,Y,W,H.');
+	}
+
+	const [x, y, width, height] = parts.map(Number);
+
+	if (width === 0 || height === 0) {
+		throw new Error('--clip width and height must be greater than 0.');
+	}
+
+	return { x, y, width, height };
 }
 
 function readValue(args: string[], index: number, option: string) {
@@ -134,6 +166,9 @@ function getDefaultCaptureOptions(url: string, output: string): CaptureOptions {
 		fromY: null,
 		toY: null,
 		clipHeight: null,
+		clip: null,
+		format: null,
+		quality: null,
 		fullPage: true,
 		waitForSelector: null,
 		waitForLoadState: 'load',
@@ -153,16 +188,29 @@ function slugifyFilename(value: string) {
 	);
 }
 
-function getTempCaptureOutput(url: string, nameHint: string | null = null) {
+function getTempCaptureOutput(url: string, nameHint: string | null = null, format: 'png' | 'jpeg' | null = null) {
 	const id = randomUUID().replace(/-/g, '').slice(0, 4);
+
+	// An explicit --format wins over both the filename hint and the default, so
+	// the temp file is never named .png while containing JPEG bytes.
+	const extensionFor = (hint: string) => {
+		if (format === 'jpeg') {
+			return '.jpg';
+		}
+
+		if (format === 'png') {
+			return '.png';
+		}
+
+		return hint === '.jpg' || hint === '.jpeg' ? hint : '.png';
+	};
 
 	if (nameHint) {
 		const name = basename(nameHint);
-		const extension = extname(name).toLowerCase();
-		const outputExtension = extension === '.jpg' || extension === '.jpeg' ? extension : '.png';
-		const stem = extension ? name.slice(0, -extension.length) : name;
+		const hintExtension = extname(name).toLowerCase();
+		const stem = hintExtension ? name.slice(0, -hintExtension.length) : name;
 
-		return join(tmpdir(), 'agentshot', `${slugifyFilename(stem)}-temp-${id}${outputExtension}`);
+		return join(tmpdir(), 'agentshot', `${slugifyFilename(stem)}-temp-${id}${extensionFor(hintExtension)}`);
 	}
 
 	let source = 'capture';
@@ -182,7 +230,7 @@ function getTempCaptureOutput(url: string, nameHint: string | null = null) {
 
 	const slug = slugifyFilename(source);
 
-	return join(tmpdir(), 'agentshot', `${slug}-temp-${id}.png`);
+	return join(tmpdir(), 'agentshot', `${slug}-temp-${id}${extensionFor('.png')}`);
 }
 
 // --api-url and --license-key belonged to the hosted service in 0.2 and earlier.
@@ -239,7 +287,7 @@ function parseCapture(args: string[]): ParsedCommand {
 		throw new Error('Capture requires OUTPUT unless --temp is used.');
 	}
 
-	const options = getDefaultCaptureOptions(url, temporary ? getTempCaptureOutput(url, output) : output!);
+	const options = getDefaultCaptureOptions(url, temporary ? '' : output!);
 	options.temporary = temporary;
 
 	for (let index = 0; index < rest.length; index += 1) {
@@ -278,6 +326,32 @@ function parseCapture(args: string[]): ParsedCommand {
 				options.toY = parseInteger(readValue(rest, index, arg), arg);
 				index += 1;
 				break;
+			case '--clip':
+				options.clip = parseClip(readValue(rest, index, arg));
+				index += 1;
+				break;
+			case '--format': {
+				const value = readValue(rest, index, arg);
+
+				if (value !== 'png' && value !== 'jpeg') {
+					throw new Error('--format must be png or jpeg.');
+				}
+
+				options.format = value;
+				index += 1;
+				break;
+			}
+			case '--quality': {
+				const value = Number(readValue(rest, index, arg));
+
+				if (!Number.isInteger(value) || value < 1 || value > 100) {
+					throw new Error('--quality must be a whole number between 1 and 100.');
+				}
+
+				options.quality = value;
+				index += 1;
+				break;
+			}
 			case '--width':
 				options.width = parseInteger(readValue(rest, index, arg), arg);
 				index += 1;
@@ -388,6 +462,21 @@ function parseCapture(args: string[]): ParsedCommand {
 			default:
 				throw new Error(`Unknown option: ${arg}`);
 		}
+	}
+
+	// Resolved after parsing: --format overrides the filename hint, and --quality
+	// is only meaningful once the encoder is known.
+	if (temporary) {
+		options.output = getTempCaptureOutput(url, output, options.format);
+	} else if (options.format === null) {
+		const extension = extname(options.output).toLowerCase();
+		options.format = extension === '.jpg' || extension === '.jpeg' ? 'jpeg' : 'png';
+	}
+
+	if (options.quality !== null && options.format === 'png') {
+		throw new Error(
+			'--quality only applies to JPEG output. Re-run with --format jpeg, or a .jpg output path.'
+		);
 	}
 
 	return { name: 'capture', options };
