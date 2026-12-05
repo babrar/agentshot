@@ -100,9 +100,11 @@ failed, and no screenshot reported as successful.
 The page can silently undo `--eval`, though. A reviewer mutated `#status` on
 a page whose `requestAnimationFrame` loop re-rendered every frame, and the
 mutation was gone before capture: exit 0, PNG written, indistinguishable from
-"`--eval` is broken". Target state the page does not rewrite itself, use
-`--init-script` for load-time state, or add `--freeze` to stop the loop from
-repainting.
+"`--eval` is broken". The `requestAnimationFrame` case is fixed: `--freeze`
+halts rAF repaints immediately before evals run, so a loop can no longer wipe
+your mutation before capture. For any other way the page rewrites itself,
+target state the page does not rewrite, or use `--init-script` for load-time
+state.
 
 ## Knowing when a capture is not trustworthy
 
@@ -118,10 +120,11 @@ Three things used to fail silently. They now report:
   a successful screenshot of broken UI. Pass `--allow-blank` when a blank canvas
   is genuinely expected.
 - **Downscaling.** Above 1024 pixels on the long edge, stderr notes that the
-  image may be downscaled before the model sees it, and names `--max-dim N`
-  so you can retune the threshold. `--max-dim` is advisory only: agentshot
-  never resizes the image. The right threshold is environment-specific —
-  model APIs and agent harnesses all differ — so it is configurable, and the
+  image may be downscaled before the model sees it, and names
+  `--note-above-dim N` so you can retune the threshold. `--note-above-dim`
+  is advisory only: agentshot never resizes the image. The right threshold is
+  environment-specific — model APIs and agent harnesses all differ — so it is
+  configurable, and the
   1024 default is conservative: an ordinary 1280x900 capture at
   `--device-scale-factor 1` now gets a note even when it is fine. Pass
   `--quiet-notes` to suppress notes in CI.
