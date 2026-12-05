@@ -7,12 +7,6 @@ import { FREEZE_INIT_SCRIPT } from './freeze.js';
 
 type Clip = ClipRect;
 
-// Above this long edge, image APIs start resizing before the model sees the
-// picture. 1568 is where Anthropic's standard tier begins downscaling; the
-// handoff proposed 1024, which would fire on essentially every default run
-// because --device-scale-factor 2 already doubles a 1280px viewport to 2560px.
-const DOWNSCALE_THRESHOLD = 1568;
-
 // Chromium reports a failed request twice: once as `requestfailed` and again
 // as a generated console error. Matching that generated text keeps --check-errors
 // from firing on a single missing asset.
@@ -564,7 +558,11 @@ export async function capture(options: CaptureOptions): Promise<CaptureResult> {
 			errors,
 			warnings,
 			blank: pixels.distinctColors <= 1 || pixels.maxAlpha === 0,
-			downscaleAdvisory: longEdge > DOWNSCALE_THRESHOLD
+			// Advisory only: the threshold (--max-dim) moves the warning line, it
+			// never resizes the written image. Measured prototype resizes made
+			// files bigger (40KB -> 53KB pure-JS, -> 112KB canvas PNG), so the
+			// tool warns instead.
+			downscaleAdvisory: longEdge > options.maxDim
 		};
 	} finally {
 		await browser.close();

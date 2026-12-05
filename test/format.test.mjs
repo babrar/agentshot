@@ -86,6 +86,123 @@ describe('agentshot --format / --quality', () => {
 		assert.equal(parseJson(result.stdout).format, 'png');
 	});
 
+	it('notes on stderr when --format jpeg writes JPEG bytes into a .png path', async () => {
+		// Today this combination silently writes JPEG bytes into a .png file:
+		// --json.format reports the truth, but anything trusting the extension
+		// mis-decodes. The mismatch must be surfaced, not fatal (exit 0), and
+		// must NOT rename the file. #status at DSF 1 keeps the capture under the
+		// downscale threshold so the only possible stderr note is this one.
+		const output = `${dir}/mismatch-jpeg-into-png.png`;
+
+		const result = await runAgentshot([
+			LAYOUT,
+			output,
+			'--selector',
+			'#status',
+			'--device-scale-factor',
+			'1',
+			'--format',
+			'jpeg',
+			'--json'
+		]);
+
+		assert.equal(result.code, 0, `mismatch is advisory, exit must stay 0: ${result.stderr}`);
+		assert.ok(startsWithJpeg(await readBytes(output)), 'bytes on disk must still be JPEG');
+
+		// Guard against a vacuous pass: the note must name BOTH the encoded
+		// format and the .png extension, or a bare unrelated stderr line would
+		// satisfy a weaker assertion.
+		assert.match(
+			result.stderr,
+			/--format jpeg[^\n]*\.png|\.png[^\n]*--format jpeg/i,
+			`stderr must explain the jpeg/.png mismatch, got: ${result.stderr}`
+		);
+
+		const json = parseJson(result.stdout);
+		assert.equal(json.format, 'jpeg', '--json.format must still report what was encoded');
+	});
+
+	it('notes on stderr when --format png writes PNG bytes into a .jpg path', async () => {
+		// The other direction of the same mismatch.
+		const output = `${dir}/mismatch-png-into-jpg.jpg`;
+
+		const result = await runAgentshot([
+			LAYOUT,
+			output,
+			'--selector',
+			'#status',
+			'--device-scale-factor',
+			'1',
+			'--format',
+			'png',
+			'--json'
+		]);
+
+		assert.equal(result.code, 0, `mismatch is advisory, exit must stay 0: ${result.stderr}`);
+		assert.ok(pngDimensions(await readBytes(output)), 'bytes on disk must still be PNG');
+
+		assert.match(
+			result.stderr,
+			/--format png[^\n]*\.jpg|\.jpg[^\n]*--format png/i,
+			`stderr must explain the png/.jpg mismatch, got: ${result.stderr}`
+		);
+
+		assert.equal(parseJson(result.stdout).format, 'png');
+	});
+
+	it('stays silent about the extension when format and extension agree', async () => {
+		// The mismatch note must not become generic noise: --format jpeg into a
+		// .jpg path is consistent and needs no note.
+		const output = `${dir}/match-jpeg-into-jpg.jpg`;
+
+		const result = await runAgentshot([
+			LAYOUT,
+			output,
+			'--selector',
+			'#status',
+			'--device-scale-factor',
+			'1',
+			'--format',
+			'jpeg',
+			'--json'
+		]);
+
+		assert.equal(result.code, 0, result.stderr);
+		assert.doesNotMatch(
+			result.stderr,
+			/--format [a-z]+[^\n]*\.(png|jpe?g)/i,
+			`consistent format/extension must print no mismatch note, got: ${result.stderr}`
+		);
+	});
+
+	it('--quiet-notes suppresses the format/extension mismatch note', async () => {
+		// The note is advisory, so --quiet-notes must silence it like the other
+		// advisory notes. Without this the note would be inescapable in CI.
+		const output = `${dir}/mismatch-quiet.png`;
+
+		const result = await runAgentshot([
+			LAYOUT,
+			output,
+			'--selector',
+			'#status',
+			'--device-scale-factor',
+			'1',
+			'--format',
+			'jpeg',
+			'--quiet-notes',
+			'--json'
+		]);
+
+		assert.doesNotMatch(result.stderr, /Unknown option/, 'feature is not implemented');
+		assert.equal(result.code, 0, result.stderr);
+		assert.doesNotMatch(
+			result.stderr,
+			/\.png/i,
+			`--quiet-notes must suppress the mismatch note, got: ${result.stderr}`
+		);
+		assert.equal(parseJson(result.stdout).format, 'jpeg');
+	});
+
 	it('still infers the format from the extension when --format is absent', async () => {
 		// Back-compat: existing behaviour must not change.
 		const output = `${dir}/inferred.jpg`;

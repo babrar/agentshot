@@ -18,8 +18,9 @@
 // an uncaught throw at +50ms (pageerror), and loads a missing image
 // (requestfailed + a browser-generated console echo of it).
 // Every run passes --wait 300 so the +50ms throw has certainly fired before
-// capture, and --device-scale-factor 1 so the 1280x900 capture stays under
-// the future downscale-advisory threshold and stderr noise is attributable.
+// capture, and --device-scale-factor 1 so the 1280x900 capture stays
+// attributable. The clean-page back-compat test captures a #status region
+// (260x40) instead, to stay under the 1024 downscale-advisory threshold.
 
 import assert from 'node:assert/strict';
 import { describe, it, before, after } from 'node:test';
@@ -207,16 +208,19 @@ describe('agentshot error reporting', () => {
 		// Back-compat requirement: "existing keys (output, url, temporary,
 		// width, height, fileSizeBytes, durationMs, mode) must not change", and
 		// the stderr summary only appears "when non-empty". layout.html emits no
-		// console errors; --no-full-page at DSF 1 keeps the capture at 1280x900,
-		// below the future downscale threshold, so stderr must be completely
-		// empty. --json must still gain errors/warnings (empty here), since the
-		// handoff says collection is always on.
+		// console errors. The intent is "a clean PAGE produces no ERROR noise",
+		// so the capture must stay under the 1024px downscale threshold by
+		// geometry rather than by --quiet-notes (which would stop testing the
+		// note path at all): --selector "#status" at DSF 1 is 260x40. --json
+		// must still gain errors/warnings (empty here), since the handoff says
+		// collection is always on.
 		const output = `${dir}/clean.png`;
 
 		const result = await runAgentshot([
 			LAYOUT,
 			output,
-			'--no-full-page',
+			'--selector',
+			'#status',
 			'--device-scale-factor',
 			'1',
 			'--json'

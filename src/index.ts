@@ -103,6 +103,11 @@ Capture options:
   --headed                  Show the browser window
   --no-full-page            Capture only viewport when no selector/crop is used
   --device-scale-factor N   Device scale factor (default: 2)
+  --max-dim N               Long edge, in device pixels, above which a stderr
+                            note warns that image APIs may downscale the image
+                            before the model sees it (default: 1024). Advisory
+                            only: agentshot warns and never resizes the image.
+                            Suppress the note with --quiet-notes
   --check-errors            Exit with code 2 if the page logged an error or
                             threw, after still writing the screenshot
   --quiet-notes             Suppress advisory notes on stderr
@@ -199,6 +204,7 @@ function getDefaultCaptureOptions(url: string, output: string): CaptureOptions {
 		quality: null,
 		checkErrors: false,
 		quietNotes: false,
+		maxDim: 1024,
 		allowBlank: false,
 		fullPage: true,
 		waitForSelector: null,
@@ -382,6 +388,18 @@ function parseCapture(args: string[]): ParsedCommand {
 			case '--quiet-notes':
 				options.quietNotes = true;
 				break;
+			case '--max-dim': {
+				const value = readValue(rest, index, arg);
+				const parsed = Number(value);
+
+				if (!Number.isInteger(parsed) || parsed <= 0) {
+					throw new Error('--max-dim must be a positive integer.');
+				}
+
+				options.maxDim = parsed;
+				index += 1;
+				break;
+			}
 			case '--allow-blank':
 				options.allowBlank = true;
 				break;
@@ -656,8 +674,27 @@ function printCaptureNotes(result: CaptureResult, options: CaptureOptions) {
 	if (result.downscaleAdvisory && !options.quietNotes) {
 		lines.push(
 			`note: ${result.width}x${result.height} may be downscaled before the model sees it. ` +
-				'Capture a smaller region, or use --device-scale-factor 1.'
+				'agentshot only warns here; it never resizes the image. Capture a smaller region, ' +
+				'use --device-scale-factor 1, or raise the warning limit with --max-dim N. ' +
+				'Suppress this note with --quiet-notes.'
 		);
+	}
+
+	// --format jpeg into shot.png silently writes JPEG bytes a .png-trusting
+	// consumer mis-decodes. Warn about the disagreement in both directions;
+	// advisory only — renaming the file would surprise callers.
+	if (!options.quietNotes) {
+		const extension = extname(result.output).toLowerCase();
+		const extensionFormat = extension === '.jpg' || extension === '.jpeg' ? 'jpeg' : 'png';
+
+		if (extensionFormat !== result.format) {
+			lines.push(
+				`note: --format ${result.format} wrote ${result.format.toUpperCase()} bytes to ` +
+					`${result.output}, but its extension (${extension || 'none'}) implies ` +
+					`${extensionFormat}. Rename the file or drop --format so callers can trust ` +
+					`the extension; --json reports the format actually written (${result.format}).`
+			);
+		}
 	}
 
 	for (const line of lines) {
