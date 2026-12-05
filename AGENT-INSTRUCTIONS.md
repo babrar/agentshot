@@ -54,6 +54,17 @@ Capture options:
 - `--click-if-present SELECTOR`: try to click a Playwright/CSS selector before capture, but continue if it is missing. It searches the main page and child frames. Repeat the flag for multiple possible overlays.
 - `--hover SELECTOR`: hover a required Playwright/CSS selector before capture. It searches the main page and child frames. Repeat the flag for multiple hovers.
 - `--hover-if-present SELECTOR`: try to hover a Playwright/CSS selector before capture, but continue if it is missing. It searches the main page and child frames. Repeat the flag for multiple optional hover targets.
+- `--clip X,Y,W,H`: crop an arbitrary rectangle in page pixels. With `--selector` it is measured from the element's own top-left corner; with `--from`/`--to` the two rectangles intersect. A clip that misses the page is an error, not a 1-pixel PNG.
+- `--eval JS`: run JavaScript in the page after navigation and waits, before the capture. Repeatable, runs in order. A script that throws fails the run.
+- `--eval-file FILE`: the same, read from a file. Prefer this for anything longer than a line.
+- `--init-script FILE`: inject a script before the page's own scripts run, for seeding state or stubbing an API at load.
+- `--wait-for-function EXPR`: poll a JavaScript expression until it is truthy, bounded by `--timeout`.
+- `--freeze`: capture animated pages deterministically. Best-effort, not a guarantee.
+- `--check-errors`: exit with code 2 if the page logged an error or threw. The screenshot is still written.
+- `--quiet-notes`: suppress advisory notes on stderr.
+- `--allow-blank`: do not warn when the capture is a single uniform colour.
+- `--format png|jpeg`: choose the encoder, overriding the file extension.
+- `--quality N`: JPEG quality, 1-100. An error with PNG output.
 - `--wait-until load|domcontentloaded|networkidle`: choose load-state wait.
 - `--temp`: save in the OS temp directory. With a filename hint, for example `pricing.png --temp`, the output is named like `pricing-temp-df2d.png`; without a filename hint, the name is derived from the URL. It does not add timed deletion or cleanup tracking.
 - `--json`: print machine-readable capture metadata.
@@ -98,11 +109,29 @@ When to use mobile/desktop viewports:
 - Screenshots default to `--device-scale-factor 2` for sharper image understanding. Use `--device-scale-factor 1` for large batch or matrix runs, such as dozens or hundreds of screenshots, when reducing disk/CI artifact size or upload time matters more than visual fidelity.
 - Use `--viewport` to test different responsive widths. Browser/page zoom is not a first-class `agentshot` option; viewport changes are the supported way to inspect narrower or wider layouts.
 
+Checking whether a capture is trustworthy:
+- Read stderr before trusting a screenshot. agentshot now reports three things that used to fail silently: page errors, blank captures, and images large enough to be downscaled.
+- `blank: true` in `--json` means the written image is one uniform colour. That usually means the element was hidden, transparent, or covered by an overlay — not that the UI is broken. Check the selector before concluding anything about the page.
+- Use `--check-errors` when you need to know whether the page threw. The screenshot is still written, so you can inspect the broken state.
+- Use `--allow-blank` only when a blank result is genuinely expected, such as an empty canvas.
+
+Waiting for the right moment:
+- Prefer `--wait-for-function "window.__ready"` to guessing `--wait 1500`. A fixed duration is either too short, so you capture a half-painted page, or too long, and it costs wall clock every time.
+- Use `--freeze` for pages with a `requestAnimationFrame` loop, so two captures are comparable. Treat it as best-effort: state derived from `Date.now()`, canvas noise, web fonts, or video can still vary.
+
+Reaching page state:
+- `--click`, `--hover`, and `--wait-for` only reach state you can reach by clicking. For anything else use `--eval`, or `--eval-file` for a multi-line script. Do not hand-escape a multi-kilobyte script into a single-quoted shell string; that is fragile and unreadable, and `--eval-file` exists precisely to avoid it.
+- Use `--init-script` when the page must see the script before its own code runs, such as seeding `Math.random` or forcing a theme or feature flag at load.
+
+Verifying small text:
+- Capture the element at `--device-scale-factor 2`, not the whole page. A small element doubled is legible; a full page doubled is merely large. Do not capture a large page and zoom in mentally, and do not conclude that text is broken because it looks blurred.
+
 Troubleshooting:
 - If capture fails, run `agentshot doctor`.
 - If browser setup is missing, run `agentshot install-browser` only when setup changes are acceptable.
 - If a selector is missing, verify the URL and selector, then try `--wait-for "<selector>"`.
 - If content is blank or incomplete, try `--scroll`, `--wait 1500`, or `--wait-for "<selector>"`. Use `--wait-until networkidle` only when the target page is expected to become idle.
+- If a capture looks blank, check the selector first. `blank: true` in `--json` means the pixels are uniform, which usually means a hidden, transparent, or covered element rather than a broken page.
 - If your model or conversation API rejects, removes, or fails to read a screenshot because the image is too large, capture a smaller PNG. `agentshot` defaults to retina-sharp `--device-scale-factor 2` so models can see details more clearly and reason more accurately, but that doubles output dimensions: a 1440px-wide viewport becomes a 2880px-wide image. Some APIs reject large images, especially when multiple screenshots are uploaded together. Retry with `--device-scale-factor 1`, a narrower `--width` or `--viewport`, a shorter `--height`, or a vertical slice with `--from` / `--to`; if needed, inspect one screenshot at a time.
 
 Do not:

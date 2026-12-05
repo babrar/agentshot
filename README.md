@@ -49,9 +49,97 @@ agentshot "http://127.0.0.1:5173" "mobile.png" --viewport 390x844 --scroll --wai
 # Dismiss a cookie banner, or show a hover state, before the capture
 agentshot "https://example.com" "home.png" --click-if-present "button:has-text('Reject all')" --wait 500
 agentshot "http://127.0.0.1:5173" "menu.png" --hover ".nav-item" --selector ".nav-region" --padding 24
+
+# One corner of an element, rather than the whole element
+agentshot "http://127.0.0.1:5173" "corner.png" --selector "#status" --clip 0,0,200,30 --device-scale-factor 1
+
+# Mutate the page with a script before capturing, then fail loudly if it throws
+agentshot "http://127.0.0.1:5173" "state.png" --eval-file setup.js --check-errors
+
+# Wait for real readiness instead of guessing a duration
+agentshot "http://127.0.0.1:5173" "ready.png" --wait-for-function "window.__ready"
+
+# Capture an animated page deterministically
+agentshot "http://127.0.0.1:5173" "frozen.png" --freeze --wait 500
 ```
 
+## Cropping a region
+
+`--clip X,Y,W,H` crops an arbitrary rectangle, in page pixels. It composes with
+the existing crop flags rather than replacing them:
+
+- With `--selector`, the clip is measured from the **element's own top-left
+  corner**, so `--selector "#status" --clip 0,0,200,30` captures the top-left
+  200×30 of that element. `--padding` does not shift the origin.
+- With `--from`/`--to`, the two rectangles are **intersected**.
+- A clip that does not overlap the page is an error. It never silently writes a
+  1-pixel PNG.
+
+`--json` reports the effective clip in page coordinates under `clip`, so you can
+see exactly what was captured rather than inferring it.
+
+## Changing page state before the capture
+
+`--click`, `--hover` and `--wait-for` only reach state you can reach by clicking.
+For anything else:
+
+```bash
+agentshot "$URL" out.png --eval "document.querySelector('#theme').value = 'dark'"
+agentshot "$URL" out.png --eval-file setup.js      # multi-line scripts
+agentshot "$URL" out.png --init-script seed.js     # runs before page scripts
+```
+
+Prefer `--eval-file` for anything non-trivial. Scripts with nested quotes and
+newlines do not survive being inlined into a shell command. `--init-script`
+runs before the page's own scripts, which is what you want for seeding state or
+stubbing an API at load time.
+
+A script that throws fails the run: non-zero exit, stderr naming the flag that
+failed, and no screenshot reported as successful.
+
+## Knowing when a capture is not trustworthy
+
+Three things used to fail silently. They now report:
+
+- **Page errors.** Console errors, uncaught exceptions and failed requests are
+  collected on every run and summarised on stderr. `--check-errors` makes them
+  fatal with exit code 2 — and still writes the screenshot, so you can look at
+  the broken state instead of guessing at it.
+- **Blank captures.** If the written image is a single uniform colour or fully
+  transparent, you get a warning and `blank: true` in `--json`. This catches a
+  hidden, transparent, or overlay-covered element that would otherwise look like
+  a successful screenshot of broken UI. Pass `--allow-blank` when a blank canvas
+  is genuinely expected.
+- **Downscaling.** Above 1568 pixels on the long edge, stderr notes that the
+  image may be downscaled before the model sees it. `--quiet-notes` suppresses
+  notes in CI.
+
+All advisory output goes to stderr, so `--json` on stdout stays parseable, and a
+clean page prints nothing at all.
+
 Selectors are Playwright locators, so plain CSS, `text=Pricing`, `section:has-text('Pricing')` and `xpath=...` all work. Screenshots default to `--device-scale-factor 2`; use `1` for smaller files, or when a model rejects an image as too large. On live sites prefer `--wait-until load --wait 1500` to `networkidle`, which analytics and chat widgets can keep from settling.
+
+### Verifying small text
+
+Capturing a large page and squinting at it does not work: the image may be
+downscaled before the model sees it, and small type turns into a blur. Capture
+the **element** at `--device-scale-factor 2` instead — a small element doubled
+is legible, where a full page doubled is merely large.
+
+```bash
+# 201x60 element at DSF 2 -> a 402x120 PNG, small monospace text readable
+agentshot "$URL" "status.png" --selector "#status" --device-scale-factor 2
+```
+
+Note this is a capture-strategy fix, not something a flag can guarantee: some
+downscaling happens in the agent harness rather than the model API, and
+`agentshot` cannot see it.
+
+## Output format
+
+`--format png|jpeg` picks the encoder explicitly and overrides the file
+extension. `--quality N` sets JPEG quality from 1 to 100 and is an error with
+PNG output.
 
 `agentshot --help` lists every option. The other commands:
 
