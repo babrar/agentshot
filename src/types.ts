@@ -47,6 +47,17 @@ export type CaptureOptions = {
 	allowBlank: boolean;
 	fullPage: boolean;
 	waitForSelector: string | null;
+	// Pre-capture JS to evaluate in the page, in the order given (--eval and
+	// --eval-file). `flag` names the originating flag so a failure can be
+	// reported against the exact flag that supplied the script.
+	evalScripts: Array<{ flag: '--eval' | '--eval-file'; source: string }>;
+	// Script files injected before page scripts run (--init-script), in order.
+	initScripts: string[];
+	// JS expression polled until truthy (--wait-for-function).
+	waitForFunction: string | null;
+	// Best-effort deterministic capture (--freeze): installs the freeze shim
+	// before page scripts and disables CSS animations at capture time.
+	freeze: boolean;
 	waitForLoadState: 'load' | 'domcontentloaded' | 'networkidle';
 	browser: 'chromium' | 'chrome';
 	headed: boolean;

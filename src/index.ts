@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { randomUUID } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -68,6 +69,28 @@ Capture options:
   --viewport-height PX      Browser viewport height (default: 900)
   --viewport WIDTHxHEIGHT   Set viewport width and height together
   --wait-for CSS            Wait for a selector before capture
+  --wait-for-function EXPR  Poll a JS expression in the page until truthy,
+                            bounded by --timeout. Replaces guessing with --wait
+                            for app-level readiness (e.g. "window.__ready")
+  --eval JS                 Evaluate JS in the page after navigation, --wait-for,
+                            click/hover actions, --scroll, and --wait, but
+                            before the capture. Repeatable; runs in the order
+                            given. A throwing script fails the run; no
+                            screenshot is written
+  --eval-file FILE          Same as --eval, but the script is read from a file:
+                            the form for multi-line scripts that do not survive
+                            shell quoting. Repeatable
+  --init-script FILE        Inject a script before page scripts run, so the
+                            page sees it while parsing. For seeding state or
+                            stubbing APIs at load. Repeatable
+  --freeze                  Best-effort deterministic capture of animated
+                            pages: two consecutive runs produce identical
+                            PNGs. A pre-load shim seeds Math.random and caps
+                            requestAnimationFrame to a fixed number of frames,
+                            and CSS animations are disabled at capture time.
+                            Pages whose nondeterminism does not flow through
+                            those APIs (Date.now(), canvas noise, web fonts,
+                            video) can still vary
   --click SELECTOR          Click a required selector before capture; repeatable
   --click-if-present SELECTOR
                             Try to click a selector before capture; repeatable
@@ -179,6 +202,10 @@ function getDefaultCaptureOptions(url: string, output: string): CaptureOptions {
 		allowBlank: false,
 		fullPage: true,
 		waitForSelector: null,
+		evalScripts: [],
+		initScripts: [],
+		waitForFunction: null,
+		freeze: false,
 		waitForLoadState: 'load',
 		browser: 'chromium',
 		headed: false,
@@ -393,6 +420,42 @@ function parseCapture(args: string[]): ParsedCommand {
 			case '--wait-for':
 				options.waitForSelector = readValue(rest, index, arg);
 				index += 1;
+				break;
+			case '--wait-for-function':
+				options.waitForFunction = readValue(rest, index, arg);
+				index += 1;
+				break;
+			case '--eval':
+				options.evalScripts.push({ flag: '--eval', source: readValue(rest, index, arg) });
+				index += 1;
+				break;
+			case '--eval-file': {
+				const path = readValue(rest, index, arg);
+				let source: string;
+
+				try {
+					source = readFileSync(path, 'utf8');
+				} catch {
+					throw new Error(`Cannot read the script for --eval-file: ${path}`);
+				}
+
+				options.evalScripts.push({ flag: '--eval-file', source });
+				index += 1;
+				break;
+			}
+			case '--init-script': {
+				const path = readValue(rest, index, arg);
+
+				if (!existsSync(path)) {
+					throw new Error(`Cannot read the script for --init-script: ${path}`);
+				}
+
+				options.initScripts.push(path);
+				index += 1;
+				break;
+			}
+			case '--freeze':
+				options.freeze = true;
 				break;
 			case '--click':
 				options.actions.push({
@@ -697,22 +760,38 @@ async function run() {
 		return;
 	}
 
-	const result = await capture(command.options);
+	try {
+		const result = await capture(command.options);
 
-	if (command.options.json) {
-		console.log(JSON.stringify(result, null, 2));
-	} else {
-		console.log(
-			`Captured ${result.width}x${result.height} -> ${result.output} (${(result.durationMs / 1000).toFixed(1)}s)`
-		);
-	}
+		if (command.options.json) {
+			console.log(JSON.stringify(result, null, 2));
+		} else {
+			console.log(
+				`Captured ${result.width}x${result.height} -> ${result.output} (${(result.durationMs / 1000).toFixed(1)}s)`
+			);
+		}
 
-	printCaptureNotes(result, command.options);
+		printCaptureNotes(result, command.options);
 
-	// The screenshot is already on disk, so a page error is reported rather than
-	// raised: exit 2 still leaves the image available for inspection.
-	if (command.options.checkErrors && result.errors.length > 0) {
-		process.exitCode = 2;
+		// The screenshot is already on disk, so a page error is reported rather than
+		// raised: exit 2 still leaves the image available for inspection.
+		if (command.options.checkErrors && result.errors.length > 0) {
+			process.exitCode = 2;
+		}
+	} catch (error) {
+		// A failed capture (including a throwing --eval) must never look like a
+		// success: the message goes to stderr naming the failing flag, and with
+		// --json a machine-readable payload goes to stdout. Additive: success
+		// payloads keep their existing keys.
+		const message = error instanceof Error ? error.message : String(error);
+
+		console.error(message);
+
+		if (command.options.json) {
+			console.log(JSON.stringify({ ok: false, error: message }, null, 2));
+		}
+
+		process.exitCode = 1;
 	}
 }
 

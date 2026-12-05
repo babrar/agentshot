@@ -3,6 +3,7 @@ import { dirname, extname, resolve } from 'node:path';
 import { type Browser, type Locator, type Page } from 'playwright';
 import type { CaptureOptions, CaptureResult, CapturedIssue, ClipRect } from './types.js';
 import { launchAgentshotBrowser } from './browser.js';
+import { FREEZE_INIT_SCRIPT } from './freeze.js';
 
 type Clip = ClipRect;
 
@@ -381,6 +382,17 @@ export async function capture(options: CaptureOptions): Promise<CaptureResult> {
 
 		const { errors, warnings } = attachIssueCollectors(page);
 
+		// --freeze and --init-script only affect scripts that run after page load
+		// starts, so they must be registered before goto. The freeze shim goes
+		// first so a user --init-script can still override what it seeded.
+		if (options.freeze) {
+			await page.addInitScript({ content: FREEZE_INIT_SCRIPT });
+		}
+
+		for (const initScript of options.initScripts) {
+			await page.addInitScript({ path: initScript });
+		}
+
 		await page.goto(options.url, {
 			waitUntil: options.waitForLoadState,
 			timeout: options.timeoutMs
@@ -393,6 +405,28 @@ export async function capture(options: CaptureOptions): Promise<CaptureResult> {
 			});
 		}
 
+		if (options.waitForFunction) {
+			try {
+				// polling: 100, not Playwright's default 'raf': under --freeze the
+				// shim stops requestAnimationFrame after the frame cap, and
+				// raf-based polling would never run again.
+				await page.waitForFunction(options.waitForFunction, undefined, {
+					polling: 100,
+					timeout: options.timeoutMs
+				});
+			} catch (error) {
+				// Playwright's timeout errors are not exported as a class, so the
+				// `name` property is the documented way to recognize them.
+				if (error instanceof Error && error.name === 'TimeoutError') {
+					throw new Error(
+						`--wait-for-function timed out after ${options.timeoutMs}ms waiting for: ${options.waitForFunction}`
+					);
+				}
+
+				throw error;
+			}
+		}
+
 		await runPreCaptureActions(page, options.actions, options.timeoutMs);
 
 		if (options.scroll) {
@@ -401,6 +435,21 @@ export async function capture(options: CaptureOptions): Promise<CaptureResult> {
 
 		if (options.waitMs > 0) {
 			await sleep(options.waitMs);
+		}
+
+		// --eval runs after every navigation, wait, action, and scroll step and
+		// immediately before capture, so it sees the settled page. A failure
+		// aborts the run: a half-mutated page must never be reported as a
+		// successful capture. page.evaluate(string) uses eval semantics, so
+		// statements and newlines work; return values are not promised
+		// (non-serializable results silently become undefined).
+		for (const evaluation of options.evalScripts) {
+			try {
+				await page.evaluate(evaluation.source);
+			} catch (error) {
+				const detail = error instanceof Error ? error.message : String(error);
+				throw new Error(`${evaluation.flag} failed: ${detail}`);
+			}
 		}
 
 		const pageSize = await getPageSize(page);
@@ -416,6 +465,9 @@ export async function capture(options: CaptureOptions): Promise<CaptureResult> {
 		const shotOptions = {
 			path: output,
 			type: format,
+			// --freeze also stops CSS animations and transitions at capture time,
+			// so pixels cannot depend on where in an animation the shot lands.
+			...(options.freeze ? { animations: 'disabled' as const } : {}),
 			...(format === 'jpeg' && options.quality !== null ? { quality: options.quality } : {})
 		};
 
