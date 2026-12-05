@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<title>agentshot freeze + eval fixture</title>
+		<style>
+			body {
+				margin: 0;
+				background: #ffffff;
+				font-family: ui-monospace, monospace;
+			}
+			#loop-text {
+				display: block;
+				height: 40px;
+				font-size: 16px;
+				color: #cc0000;
+			}
+		</style>
+	</head>
+	<body>
+		<div id="loop-text">starting</div>
+
+		<script>
+			// Defect fixture: an endless requestAnimationFrame loop that rewrites
+			// #loop-text on every frame. While the loop is alive it wipes any
+			// --eval mutation almost immediately, and the rendered text depends on
+			// how many frames ran before the shot -- so with --freeze and no
+			// --wait the capture shows the loop's text, not the eval's. The
+			// --freeze shim must halt this loop before --eval runs.
+			const label = document.getElementById('loop-text');
+			let ticks = 0;
+
+			function loop() {
+				ticks += 1;
+				label.textContent = 'LOOP ' + ticks;
+				requestAnimationFrame(loop);
+			}
+
+			requestAnimationFrame(loop);
+		</script>
+	</body>
+</html>

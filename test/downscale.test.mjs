@@ -7,11 +7,11 @@
 //     the model sees it. ADVISORY ONLY: agentshot never resizes — measured
 //     prototype resizes made files bigger (40KB -> 53KB pure-JS, -> 112KB via
 //     canvas PNG), so the tool warns instead;
-//   - `--max-dim N` moves the threshold (positive integer, anything else is
+//   - `--note-above-dim N` moves the threshold (positive integer, anything else is
 //     rejected with a clear message);
 //   - `--json` reports `downscaleAdvisory: true|false` (boolean only);
 //   - `--quiet-notes` suppresses the note (agents need an escape hatch for CI);
-//   - the note itself must name --max-dim and --quiet-notes so the flag is
+//   - the note itself must name --note-above-dim and --quiet-notes so the flag is
 //     discoverable at the moment it is needed.
 //
 // Fixture: test/fixtures/layout.html. The default --device-scale-factor 2
@@ -71,11 +71,11 @@ describe('agentshot downscale advisory', () => {
 		);
 
 		// The note is the discovery moment for the escape hatches, so it must
-		// name both --max-dim (the threshold knob) and --quiet-notes.
+		// name both --note-above-dim (the threshold knob) and --quiet-notes.
 		assert.match(
 			result.stderr,
-			/--max-dim/,
-			`the downscale note must name --max-dim, got: ${result.stderr}`
+			/--note-above-dim/,
+			`the downscale note must name --note-above-dim, got: ${result.stderr}`
 		);
 		assert.match(
 			result.stderr,
@@ -191,13 +191,13 @@ describe('agentshot downscale advisory', () => {
 		assert.equal(json.downscaleAdvisory, true);
 	});
 
-	it('--max-dim raises the threshold and silences a 2560px capture at 4000', async () => {
+	it('--note-above-dim raises the threshold and silences a 2560px capture at 4000', async () => {
 		// Viewport-only capture at DSF 2: 1280x900 CSS -> 2560x1800 device, so
 		// the long edge is 2560. Default threshold: advisory fires (asserted by
-		// the run without --max-dim). --max-dim 4000 must silence it, proving the
+		// the run without --note-above-dim). --note-above-dim 4000 must silence it, proving the
 		// flag moves the threshold UP. The PNG must still be the full 2560px —
 		// raising the threshold is advisory, never a resize.
-		const large = `${dir}/maxdim-large.png`;
+		const large = `${dir}/nad-large.png`;
 
 		const baseline = await runAgentshot([
 			LAYOUT,
@@ -210,19 +210,19 @@ describe('agentshot downscale advisory', () => {
 		assert.equal(baseline.code, 0, baseline.stderr);
 		assert.match(baseline.stderr, /downscale/i, `precondition: 2560px must warn by default, got: ${baseline.stderr}`);
 
-		const raised = `${dir}/maxdim-raised.png`;
+		const raised = `${dir}/nad-raised.png`;
 		const result = await runAgentshot([
 			LAYOUT,
 			raised,
 			'--no-full-page',
 			'--device-scale-factor',
 			'2',
-			'--max-dim',
+			'--note-above-dim',
 			'4000',
 			'--json'
 		]);
 
-		assert.doesNotMatch(result.stderr, /Unknown option/, '--max-dim must be implemented');
+		assert.doesNotMatch(result.stderr, /Unknown option/, '--note-above-dim must be implemented');
 		assert.equal(result.code, 0, result.stderr);
 
 		const dimensions = pngDimensions(await readBytes(raised));
@@ -231,7 +231,7 @@ describe('agentshot downscale advisory', () => {
 		assert.doesNotMatch(
 			result.stderr,
 			/downscale/i,
-			`--max-dim 4000 must silence a 2560px capture, got: ${result.stderr}`
+			`--note-above-dim 4000 must silence a 2560px capture, got: ${result.stderr}`
 		);
 
 		const json = parseJson(result.stdout);
@@ -239,12 +239,12 @@ describe('agentshot downscale advisory', () => {
 		assert.equal(json.downscaleAdvisory, false);
 	});
 
-	it('--max-dim lowers the threshold and warns on a 260px capture at 200', async () => {
+	it('--note-above-dim lowers the threshold and warns on a 260px capture at 200', async () => {
 		// #status at DSF 1 is 260x40 — silent under the 1024 default (pinned by
-		// the 'stays silent' test above), but 260 > 200, so --max-dim 200 must
+		// the 'stays silent' test above), but 260 > 200, so --note-above-dim 200 must
 		// make the advisory fire. The same capture therefore proves the flag
 		// moves the threshold in BOTH directions.
-		const output = `${dir}/maxdim-small.png`;
+		const output = `${dir}/nad-small.png`;
 
 		const result = await runAgentshot([
 			LAYOUT,
@@ -253,12 +253,12 @@ describe('agentshot downscale advisory', () => {
 			'#status',
 			'--device-scale-factor',
 			'1',
-			'--max-dim',
+			'--note-above-dim',
 			'200',
 			'--json'
 		]);
 
-		assert.doesNotMatch(result.stderr, /Unknown option/, '--max-dim must be implemented');
+		assert.doesNotMatch(result.stderr, /Unknown option/, '--note-above-dim must be implemented');
 		assert.equal(result.code, 0, result.stderr);
 
 		const dimensions = pngDimensions(await readBytes(output));
@@ -267,7 +267,7 @@ describe('agentshot downscale advisory', () => {
 		assert.match(
 			result.stderr,
 			/downscale/i,
-			`--max-dim 200 must warn on a 260px capture, got: ${result.stderr}`
+			`--note-above-dim 200 must warn on a 260px capture, got: ${result.stderr}`
 		);
 
 		const json = parseJson(result.stdout);
@@ -275,19 +275,19 @@ describe('agentshot downscale advisory', () => {
 		assert.equal(json.downscaleAdvisory, true);
 	});
 
-	it('rejects a --max-dim value that is not a positive integer', async () => {
+	it('rejects a --note-above-dim value that is not a positive integer', async () => {
 		// 0, a fraction, and non-numeric input must all fail with a message that
 		// names the flag — an agent must know exactly which knob to fix.
 		for (const bad of ['0', '-5', '1.5', 'abc']) {
-			const output = `${dir}/maxdim-bad-${bad.replace(/[^a-z0-9]/gi, '_')}.png`;
-			const result = await runAgentshot([LAYOUT, output, '--max-dim', bad]);
+			const output = `${dir}/nad-bad-${bad.replace(/[^a-z0-9]/gi, '_')}.png`;
+			const result = await runAgentshot([LAYOUT, output, '--note-above-dim', bad]);
 
-			assert.notEqual(result.code, 0, `--max-dim ${bad} must be rejected`);
-			assert.doesNotMatch(result.stderr, /Unknown option/, '--max-dim must be implemented');
+			assert.notEqual(result.code, 0, `--note-above-dim ${bad} must be rejected`);
+			assert.doesNotMatch(result.stderr, /Unknown option/, '--note-above-dim must be implemented');
 			assert.match(
 				result.stderr,
-				/--max-dim.*positive integer/i,
-				`--max-dim ${bad} must fail with a clear message, got: ${result.stderr}`
+				/--note-above-dim.*positive integer/i,
+				`--note-above-dim ${bad} must fail with a clear message, got: ${result.stderr}`
 			);
 		}
 	});

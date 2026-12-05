@@ -431,6 +431,33 @@ export async function capture(options: CaptureOptions): Promise<CaptureResult> {
 			await sleep(options.waitMs);
 		}
 
+		// --freeze means "stop repainting from here on", not "stop after N frames":
+		// a still-alive requestAnimationFrame loop would otherwise repaint over
+		// the --eval mutations below before the shot (reproduced: the loop's text
+		// won over the eval's with the default --wait 0). The flag is set and the
+		// already-pending frame cancelled (the flag alone lets that one in-flight
+		// callback repaint after the eval) at the same seam the evals run at --
+		// after every navigation, wait, action, and scroll step -- guarded so a
+		// user --init-script that replaced the shim's state object cannot break
+		// the run.
+		if (options.freeze) {
+			await page.evaluate(() => {
+				const state = (
+					window as unknown as {
+						__agentshotFreeze?: { halted: boolean; cancelPending?: () => void };
+					}
+				).__agentshotFreeze;
+
+				if (state) {
+					state.halted = true;
+
+					if (typeof state.cancelPending === 'function') {
+						state.cancelPending();
+					}
+				}
+			});
+		}
+
 		// --eval runs after every navigation, wait, action, and scroll step and
 		// immediately before capture, so it sees the settled page. A failure
 		// aborts the run: a half-mutated page must never be reported as a
@@ -558,11 +585,11 @@ export async function capture(options: CaptureOptions): Promise<CaptureResult> {
 			errors,
 			warnings,
 			blank: pixels.distinctColors <= 1 || pixels.maxAlpha === 0,
-			// Advisory only: the threshold (--max-dim) moves the warning line, it
+			// Advisory only: the threshold (--note-above-dim) moves the warning line, it
 			// never resizes the written image. Measured prototype resizes made
 			// files bigger (40KB -> 53KB pure-JS, -> 112KB canvas PNG), so the
 			// tool warns instead.
-			downscaleAdvisory: longEdge > options.maxDim
+			downscaleAdvisory: longEdge > options.noteAboveDim
 		};
 	} finally {
 		await browser.close();

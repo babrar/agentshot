@@ -141,6 +141,66 @@ describe('agentshot --freeze', () => {
 		assert.deepEqual(pngDimensions(bytes), { width: 600, height: 400 });
 	});
 
+	it('halts the rAF loop before --eval runs, so --freeze protects --eval without --wait', async () => {
+		// Defect: --freeze capped rAF at 10 frames but never halted it, so with
+		// the default --wait 0 the loop was still alive when --eval ran and wiped
+		// the mutation before the shot. --freeze is the documented mitigation for
+		// the eval-wipe hazard, so it must hold with no --wait at all.
+		//
+		// The mutation is only observable in the rendered PNG and Playwright has
+		// no pixel API, so this compares bytes: --freeze makes the page
+		// deterministic (pinned by the tests above), so the no-wait capture must
+		// be byte-identical to a reference taken with a long --wait -- where the
+		// frame cap provably exhausts before the eval -- and byte-different from
+		// the unmutated render, where the loop's own text is on screen.
+		const EVAL_TEXT = "document.getElementById('loop-text').textContent = 'EVAL SURVIVED'";
+		const page = fixtureUrl('freeze-eval-loop.html');
+
+		const reference = `${dir}/freeze-eval-reference.png`;
+		const referenceRun = await runAgentshot([
+			page,
+			reference,
+			'--freeze',
+			'--wait',
+			'500',
+			'--eval',
+			EVAL_TEXT,
+			...CAPTURE_ARGS
+		]);
+		assert.equal(referenceRun.code, 0, referenceRun.stderr);
+
+		const wiped = `${dir}/freeze-eval-wiped.png`;
+		const wipedRun = await runAgentshot([page, wiped, '--freeze', ...CAPTURE_ARGS]);
+		assert.equal(wipedRun.code, 0, wipedRun.stderr);
+
+		const noWait = `${dir}/freeze-eval-nowait.png`;
+		const noWaitRun = await runAgentshot([page, noWait, '--freeze', '--eval', EVAL_TEXT, ...CAPTURE_ARGS]);
+		assert.equal(noWaitRun.code, 0, noWaitRun.stderr);
+
+		const referenceBytes = await readBytes(reference);
+		const wipedBytes = await readBytes(wiped);
+		const noWaitBytes = await readBytes(noWait);
+
+		// Sanity: the two references must differ, or the identity assertion below
+		// proves nothing.
+		assert.notEqual(
+			sha256(referenceBytes),
+			sha256(wipedBytes),
+			'the frozen loop render and the eval render came out identical; the fixture is not reproducing the wipe and the test would prove nothing'
+		);
+
+		assert.equal(
+			sha256(noWaitBytes),
+			sha256(referenceBytes),
+			'--freeze --eval with no --wait did not match the long-wait reference: the rAF loop wiped the eval mutation before the shot'
+		);
+		assert.notEqual(
+			sha256(noWaitBytes),
+			sha256(wipedBytes),
+			'the no-wait --eval capture matched the unmutated render; the eval never took effect'
+		);
+	});
+
 	it('keeps the existing --json keys when --freeze is used', async () => {
 		const output = `${dir}/freeze-json.png`;
 

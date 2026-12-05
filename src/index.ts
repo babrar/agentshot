@@ -85,8 +85,10 @@ Capture options:
                             stubbing APIs at load. Repeatable
   --freeze                  Best-effort deterministic capture of animated
                             pages: two consecutive runs produce identical
-                            PNGs. A pre-load shim seeds Math.random and caps
-                            requestAnimationFrame to a fixed number of frames,
+                            PNGs. A pre-load shim seeds Math.random and stops
+                            requestAnimationFrame loops at the point agentshot
+                            takes control (right before --eval and the shot),
+                            with a small frame cap and time limit as a backstop,
                             and CSS animations are disabled at capture time.
                             Pages whose nondeterminism does not flow through
                             those APIs (Date.now(), canvas noise, web fonts,
@@ -103,7 +105,7 @@ Capture options:
   --headed                  Show the browser window
   --no-full-page            Capture only viewport when no selector/crop is used
   --device-scale-factor N   Device scale factor (default: 2)
-  --max-dim N               Long edge, in device pixels, above which a stderr
+  --note-above-dim N        Long edge, in device pixels, above which a stderr
                             note warns that image APIs may downscale the image
                             before the model sees it (default: 1024). Advisory
                             only: agentshot warns and never resizes the image.
@@ -204,7 +206,7 @@ function getDefaultCaptureOptions(url: string, output: string): CaptureOptions {
 		quality: null,
 		checkErrors: false,
 		quietNotes: false,
-		maxDim: 1024,
+		noteAboveDim: 1024,
 		allowBlank: false,
 		fullPage: true,
 		waitForSelector: null,
@@ -388,15 +390,15 @@ function parseCapture(args: string[]): ParsedCommand {
 			case '--quiet-notes':
 				options.quietNotes = true;
 				break;
-			case '--max-dim': {
+			case '--note-above-dim': {
 				const value = readValue(rest, index, arg);
 				const parsed = Number(value);
 
 				if (!Number.isInteger(parsed) || parsed <= 0) {
-					throw new Error('--max-dim must be a positive integer.');
+					throw new Error('--note-above-dim must be a positive integer.');
 				}
 
-				options.maxDim = parsed;
+				options.noteAboveDim = parsed;
 				index += 1;
 				break;
 			}
@@ -675,7 +677,7 @@ function printCaptureNotes(result: CaptureResult, options: CaptureOptions) {
 		lines.push(
 			`note: ${result.width}x${result.height} may be downscaled before the model sees it. ` +
 				'agentshot only warns here; it never resizes the image. Capture a smaller region, ' +
-				'use --device-scale-factor 1, or raise the warning limit with --max-dim N. ' +
+				'use --device-scale-factor 1, or raise the warning limit with --note-above-dim N. ' +
 				'Suppress this note with --quiet-notes.'
 		);
 	}

@@ -44,10 +44,11 @@ export type CaptureOptions = {
 	// Suppress advisory notes on stderr (the downscale note and page warnings).
 	quietNotes: boolean;
 	// Long edge in device pixels above which the downscale advisory fires
-	// (--max-dim). Advisory only: agentshot never resizes the image. Default
-	// 1024 — below it 13px-class text is still legible to the model; the old
-	// 1568 default never fired in the --device-scale-factor 1 configuration.
-	maxDim: number;
+	// (--note-above-dim). Advisory only: agentshot never resizes the image.
+	// Default 1024 — below it 13px-class text is still legible to the model;
+	// the old 1568 default never fired in the --device-scale-factor 1
+	// configuration.
+	noteAboveDim: number;
 	// Do not warn about a uniform-colour capture.
 	allowBlank: boolean;
 	fullPage: boolean;
