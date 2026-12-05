@@ -1,10 +1,21 @@
 import { mkdir, stat } from 'node:fs/promises';
 import { dirname, extname, resolve } from 'node:path';
 import { type Browser, type Locator, type Page } from 'playwright';
-import type { CaptureOptions, CaptureResult, ClipRect } from './types.js';
+import type { CaptureOptions, CaptureResult, CapturedIssue, ClipRect } from './types.js';
 import { launchAgentshotBrowser } from './browser.js';
 
 type Clip = ClipRect;
+
+// Above this long edge, image APIs start resizing before the model sees the
+// picture. 1568 is where Anthropic's standard tier begins downscaling; the
+// handoff proposed 1024, which would fire on essentially every default run
+// because --device-scale-factor 2 already doubles a 1280px viewport to 2560px.
+const DOWNSCALE_THRESHOLD = 1568;
+
+// Chromium reports a failed request twice: once as `requestfailed` and again
+// as a generated console error. Matching that generated text keeps --check-errors
+// from firing on a single missing asset.
+const GENERATED_RESOURCE_ERROR = /^Failed to load resource/i;
 
 type ImageFormat = 'jpeg' | 'png';
 
@@ -199,7 +210,10 @@ async function computeSelectorClip(
 	timeoutMs: number
 ) {
 	const locator = page.locator(selector).nth(index);
-	await locator.waitFor({ state: 'visible', timeout: timeoutMs });
+	// 'attached', not 'visible': a hidden or transparent element still has a box
+	// to capture, and the blank check is what should report the problem. Waiting
+	// for visibility here turns that into an opaque timeout.
+	await locator.waitFor({ state: 'attached', timeout: timeoutMs });
 	await locator.scrollIntoViewIfNeeded();
 	await sleep(100);
 
@@ -245,6 +259,100 @@ function computeVerticalClip(options: CaptureOptions, pageWidth: number, pageHei
 	return clampClip({ x: 0, y, width: pageWidth, height }, pageWidth, pageHeight);
 }
 
+function locationOf(message: { location(): { url: string } | null }): string | null {
+	try {
+		return message.location()?.url ?? null;
+	} catch {
+		return null;
+	}
+}
+
+// Collectors must be attached before page.goto: Playwright does not deliver
+// console or error events retroactively, so attaching afterwards silently
+// misses everything the page logged during load.
+function attachIssueCollectors(page: Page) {
+	const errors: CapturedIssue[] = [];
+	const warnings: CapturedIssue[] = [];
+
+	page.on('console', (message) => {
+		const text = message.text();
+
+		if (GENERATED_RESOURCE_ERROR.test(text)) {
+			return;
+		}
+
+		const location = locationOf(message);
+		const type = message.type();
+
+		if (type === 'error') {
+			errors.push({ type: 'console', text, location });
+		} else if (type === 'warning') {
+			warnings.push({ type: 'console', text, location });
+		}
+	});
+
+	page.on('pageerror', (error) => {
+		errors.push({ type: 'pageerror', text: error.message, location: null });
+	});
+
+	page.on('requestfailed', (request) => {
+		errors.push({
+			type: 'request',
+			text: `Failed to load ${request.url()} (${request.failure()?.errorText ?? 'unknown error'})`,
+			location: request.url()
+		});
+	});
+
+	return { errors, warnings };
+}
+
+// Inspects the bytes that were actually written, not what the page claims to
+// have painted. Playwright has no pixel API and ships no PNG decoder, so the
+// image is handed to Chromium as a data: URL -- no network involved.
+async function inspectWrittenPixels(browser: Browser, buffer: Buffer, mime: string) {
+	const page = await browser.newPage();
+
+	try {
+		await page.setContent('<!doctype html><title>agentshot inspect</title>');
+
+		return await page.evaluate(async (source) => {
+			const image = new Image();
+			image.src = source;
+			await image.decode();
+
+			const canvas = document.createElement('canvas');
+			canvas.width = image.naturalWidth;
+			canvas.height = image.naturalHeight;
+
+			const context = canvas.getContext('2d', { willReadFrequently: true });
+
+			if (!context) {
+				return { distinctColors: 1, maxAlpha: 0 };
+			}
+
+			context.drawImage(image, 0, 0);
+
+			const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+			const pixelCount = canvas.width * canvas.height;
+			const stride = Math.max(1, Math.floor(pixelCount / 200_000));
+			const colors = new Set<number>();
+			let maxAlpha = 255;
+
+			for (let pixel = 0; pixel < pixelCount; pixel += stride) {
+				const offset = pixel * 4;
+				colors.add(
+					(((data[offset] << 24) | (data[offset + 1] << 16) | (data[offset + 2] << 8) | data[offset + 3]) >>> 0)
+				);
+				maxAlpha = Math.min(maxAlpha, data[offset + 3]);
+			}
+
+			return { distinctColors: colors.size, maxAlpha };
+		}, `data:${mime};base64,${buffer.toString('base64')}`);
+	} finally {
+		await page.close();
+	}
+}
+
 async function launchBrowser(options: CaptureOptions): Promise<Browser> {
 	const result = await launchAgentshotBrowser({
 		browser: options.browser,
@@ -270,6 +378,9 @@ export async function capture(options: CaptureOptions): Promise<CaptureResult> {
 		});
 
 		page.setDefaultTimeout(options.timeoutMs);
+
+		const { errors, warnings } = attachIssueCollectors(page);
+
 		await page.goto(options.url, {
 			waitUntil: options.waitForLoadState,
 			timeout: options.timeoutMs
@@ -382,6 +493,10 @@ export async function capture(options: CaptureOptions): Promise<CaptureResult> {
 
 		const durationMs = Date.now() - startedAt;
 		const fileSizeBytes = (await stat(output)).size;
+		const longEdge = Math.max(screenshotWidth, screenshotHeight);
+		const pixels = screenshotBuffer
+			? await inspectWrittenPixels(browser, screenshotBuffer, format === 'jpeg' ? 'image/jpeg' : 'image/png')
+			: { distinctColors: 1, maxAlpha: 255 };
 
 		return {
 			output,
@@ -393,7 +508,11 @@ export async function capture(options: CaptureOptions): Promise<CaptureResult> {
 			durationMs,
 			mode,
 			clip: effectiveClip,
-			format
+			format,
+			errors,
+			warnings,
+			blank: pixels.distinctColors <= 1 || pixels.maxAlpha === 0,
+			downscaleAdvisory: longEdge > DOWNSCALE_THRESHOLD
 		};
 	} finally {
 		await browser.close();

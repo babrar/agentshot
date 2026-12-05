@@ -7,6 +7,13 @@ export type ClipRect = {
 	height: number;
 };
 
+// One console message, uncaught exception, or failed request.
+export type CapturedIssue = {
+	type: string;
+	text: string;
+	location: string | null;
+};
+
 export type CaptureOptions = {
 	url: string;
 	output: string;
@@ -32,6 +39,12 @@ export type CaptureOptions = {
 	// Explicit output format. Null means "infer from the output filename".
 	format: 'png' | 'jpeg' | null;
 	quality: number | null;
+	// Treat any collected page error as fatal (exit 2).
+	checkErrors: boolean;
+	// Suppress advisory notes on stderr (the downscale note and page warnings).
+	quietNotes: boolean;
+	// Do not warn about a uniform-colour capture.
+	allowBlank: boolean;
 	fullPage: boolean;
 	waitForSelector: string | null;
 	waitForLoadState: 'load' | 'domcontentloaded' | 'networkidle';
@@ -51,6 +64,13 @@ export type CaptureResult = {
 	mode: 'full-page' | 'clip' | 'selector';
 	// The format that was actually encoded, whether inferred or requested.
 	format: 'png' | 'jpeg';
+	errors: CapturedIssue[];
+	warnings: CapturedIssue[];
+	// True when the written image is a single uniform colour or fully transparent.
+	blank: boolean;
+	// True when the long edge is over the threshold at which image APIs start
+	// downscaling, so the model may not see it at full size.
+	downscaleAdvisory: boolean;
 	// The clip that was actually captured, in page pixels, after composition and
 	// clamping. Null when the whole page or viewport was captured.
 	clip: ClipRect | null;

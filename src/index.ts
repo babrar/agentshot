@@ -9,7 +9,7 @@ import { capture } from './capture.js';
 import { runDoctor } from './doctor.js';
 import { removeLegacyUsageQueue } from './legacy.js';
 import { formatStatus, getStatus } from './status.js';
-import type { CaptureOptions, ClipRect } from './types.js';
+import type { CaptureOptions, CaptureResult, ClipRect } from './types.js';
 
 const ISSUES_URL = 'https://github.com/ArchMiha/agentshot/issues';
 
@@ -80,6 +80,11 @@ Capture options:
   --headed                  Show the browser window
   --no-full-page            Capture only viewport when no selector/crop is used
   --device-scale-factor N   Device scale factor (default: 2)
+  --check-errors            Exit with code 2 if the page logged an error or
+                            threw, after still writing the screenshot
+  --quiet-notes             Suppress advisory notes on stderr
+  --allow-blank             Do not warn when the capture is a single uniform
+                            colour
   --format png|jpeg         Force the output format. Overrides the file
                             extension when both are given
   --quality N               JPEG quality, 1-100. JPEG only; passing it with
@@ -169,6 +174,9 @@ function getDefaultCaptureOptions(url: string, output: string): CaptureOptions {
 		clip: null,
 		format: null,
 		quality: null,
+		checkErrors: false,
+		quietNotes: false,
+		allowBlank: false,
 		fullPage: true,
 		waitForSelector: null,
 		waitForLoadState: 'load',
@@ -341,6 +349,15 @@ function parseCapture(args: string[]): ParsedCommand {
 				index += 1;
 				break;
 			}
+			case '--check-errors':
+				options.checkErrors = true;
+				break;
+			case '--quiet-notes':
+				options.quietNotes = true;
+				break;
+			case '--allow-blank':
+				options.allowBlank = true;
+				break;
 			case '--quality': {
 				const value = Number(readValue(rest, index, arg));
 
@@ -540,6 +557,51 @@ async function readAgentInstructions() {
 	return readFile(instructionsPath, 'utf8');
 }
 
+function truncate(text: string, limit = 200) {
+	return text.length > limit ? `${text.slice(0, limit - 1)}\u2026` : text;
+}
+
+// Advisory output only ever goes to stderr, so --json on stdout stays clean and
+// machine-parseable. A clean page prints nothing at all.
+function printCaptureNotes(result: CaptureResult, options: CaptureOptions) {
+	const lines: string[] = [];
+
+	if (result.errors.length > 0) {
+		lines.push(`page reported ${result.errors.length} error(s):`);
+
+		for (const error of result.errors) {
+			lines.push(`  [${error.type}] ${truncate(error.text)}`);
+		}
+	}
+
+	if (result.warnings.length > 0 && !options.quietNotes) {
+		lines.push(`page reported ${result.warnings.length} warning(s):`);
+
+		for (const warning of result.warnings) {
+			lines.push(`  [${warning.type}] ${truncate(warning.text)}`);
+		}
+	}
+
+	if (result.blank && !options.allowBlank) {
+		lines.push(
+			'warning: this capture is a single uniform colour, so it is probably blank. ' +
+				'The element may be hidden, transparent, or covered by an overlay. ' +
+				'Pass --allow-blank if a blank capture is expected.'
+		);
+	}
+
+	if (result.downscaleAdvisory && !options.quietNotes) {
+		lines.push(
+			`note: ${result.width}x${result.height} may be downscaled before the model sees it. ` +
+				'Capture a smaller region, or use --device-scale-factor 1.'
+		);
+	}
+
+	for (const line of lines) {
+		console.error(line);
+	}
+}
+
 function printMessage(json: boolean, message: string, extra: Record<string, unknown> = {}) {
 	if (json) {
 		console.log(JSON.stringify({ ok: true, ...extra, message }, null, 2));
@@ -639,12 +701,19 @@ async function run() {
 
 	if (command.options.json) {
 		console.log(JSON.stringify(result, null, 2));
-		return;
+	} else {
+		console.log(
+			`Captured ${result.width}x${result.height} -> ${result.output} (${(result.durationMs / 1000).toFixed(1)}s)`
+		);
 	}
 
-	console.log(
-		`Captured ${result.width}x${result.height} -> ${result.output} (${(result.durationMs / 1000).toFixed(1)}s)`
-	);
+	printCaptureNotes(result, command.options);
+
+	// The screenshot is already on disk, so a page error is reported rather than
+	// raised: exit 2 still leaves the image available for inspection.
+	if (command.options.checkErrors && result.errors.length > 0) {
+		process.exitCode = 2;
+	}
 }
 
 run().catch((error) => {
