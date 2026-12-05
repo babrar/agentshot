@@ -97,6 +97,13 @@ stubbing an API at load time.
 A script that throws fails the run: non-zero exit, stderr naming the flag that
 failed, and no screenshot reported as successful.
 
+The page can silently undo `--eval`, though. A reviewer mutated `#status` on
+a page whose `requestAnimationFrame` loop re-rendered every frame, and the
+mutation was gone before capture: exit 0, PNG written, indistinguishable from
+"`--eval` is broken". Target state the page does not rewrite itself, use
+`--init-script` for load-time state, or add `--freeze` to stop the loop from
+repainting.
+
 ## Knowing when a capture is not trustworthy
 
 Three things used to fail silently. They now report:
@@ -110,9 +117,14 @@ Three things used to fail silently. They now report:
   hidden, transparent, or overlay-covered element that would otherwise look like
   a successful screenshot of broken UI. Pass `--allow-blank` when a blank canvas
   is genuinely expected.
-- **Downscaling.** Above 1568 pixels on the long edge, stderr notes that the
-  image may be downscaled before the model sees it. `--quiet-notes` suppresses
-  notes in CI.
+- **Downscaling.** Above 1024 pixels on the long edge, stderr notes that the
+  image may be downscaled before the model sees it, and names `--max-dim N`
+  so you can retune the threshold. `--max-dim` is advisory only: agentshot
+  never resizes the image. The right threshold is environment-specific —
+  model APIs and agent harnesses all differ — so it is configurable, and the
+  1024 default is conservative: an ordinary 1280x900 capture at
+  `--device-scale-factor 1` now gets a note even when it is fine. Pass
+  `--quiet-notes` to suppress notes in CI.
 
 All advisory output goes to stderr, so `--json` on stdout stays parseable, and a
 clean page prints nothing at all.
@@ -138,8 +150,13 @@ downscaling happens in the agent harness rather than the model API, and
 ## Output format
 
 `--format png|jpeg` picks the encoder explicitly and overrides the file
-extension. `--quality N` sets JPEG quality from 1 to 100 and is an error with
-PNG output.
+extension: the bytes match the flag even when the filename disagrees (for
+example `--format jpeg` writing to `shot.png`). That mismatch now draws a
+stderr note in either direction (`--format png` writing to `shot.jpg` too).
+The note is not fatal, the exit code is unchanged, the file is not renamed,
+and `--json` `format` still reports what was actually encoded.
+`--quiet-notes` suppresses it. `--quality N` sets JPEG quality from 1 to 100
+and is an error with PNG output.
 
 `agentshot --help` lists every option. The other commands:
 

@@ -62,8 +62,9 @@ Capture options:
 - `--freeze`: capture animated pages deterministically. Best-effort, not a guarantee.
 - `--check-errors`: exit with code 2 if the page logged an error or threw. The screenshot is still written.
 - `--quiet-notes`: suppress advisory notes on stderr.
+- `--max-dim N`: retune the downscale advisory threshold, in device pixels on the long edge (default 1024). Advisory only — agentshot never resizes the image. The stderr note names this flag.
 - `--allow-blank`: do not warn when the capture is a single uniform colour.
-- `--format png|jpeg`: choose the encoder, overriding the file extension.
+- `--format png|jpeg`: choose the encoder, overriding the file extension. If the flag and the filename disagree (`--format jpeg` into `shot.png`, or `--format png` into `shot.jpg`), stderr warns. Not fatal, exit code unchanged, file not renamed; `--json` `format` reports what was actually encoded. `--quiet-notes` suppresses the warning.
 - `--quality N`: JPEG quality, 1-100. An error with PNG output.
 - `--wait-until load|domcontentloaded|networkidle`: choose load-state wait.
 - `--temp`: save in the OS temp directory. With a filename hint, for example `pricing.png --temp`, the output is named like `pricing-temp-df2d.png`; without a filename hint, the name is derived from the URL. It does not add timed deletion or cleanup tracking.
@@ -112,6 +113,7 @@ When to use mobile/desktop viewports:
 Checking whether a capture is trustworthy:
 - Read stderr before trusting a screenshot. agentshot now reports three things that used to fail silently: page errors, blank captures, and images large enough to be downscaled.
 - `blank: true` in `--json` means the written image is one uniform colour. That usually means the element was hidden, transparent, or covered by an overlay — not that the UI is broken. Check the selector before concluding anything about the page.
+- The downscale advisory fires above 1024 device pixels on the long edge. It is advisory only — agentshot never resizes. The right threshold depends on your agent harness and model API, so retune it with `--max-dim N`. Note the 1024 default is conservative: an ordinary 1280x900 capture at `--device-scale-factor 1` triggers the note even when the image is fine.
 - Use `--check-errors` when you need to know whether the page threw. The screenshot is still written, so you can inspect the broken state.
 - Use `--allow-blank` only when a blank result is genuinely expected, such as an empty canvas.
 
@@ -122,6 +124,7 @@ Waiting for the right moment:
 Reaching page state:
 - `--click`, `--hover`, and `--wait-for` only reach state you can reach by clicking. For anything else use `--eval`, or `--eval-file` for a multi-line script. Do not hand-escape a multi-kilobyte script into a single-quoted shell string; that is fragile and unreadable, and `--eval-file` exists precisely to avoid it.
 - Use `--init-script` when the page must see the script before its own code runs, such as seeding `Math.random` or forcing a theme or feature flag at load.
+- The page can silently undo `--eval`: a per-frame `requestAnimationFrame` loop that re-renders every frame will wipe your mutation before capture, and the run still exits 0 with a PNG written — indistinguishable from "`--eval` is broken". Target state the page does not rewrite itself, use `--init-script` for load-time state, or `--freeze` to stop the loop from repainting.
 
 Verifying small text:
 - Capture the element at `--device-scale-factor 2`, not the whole page. A small element doubled is legible; a full page doubled is merely large. Do not capture a large page and zoom in mentally, and do not conclude that text is broken because it looks blurred.
